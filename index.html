@@ -258,7 +258,6 @@
     <div class="note">Manuell erfasste Pausen zählen zuerst. Nur wenn diese unter der gesetzlichen Mindestpause liegen, wird auf den Mindestwert aufgefüllt.</div>
   </div>
 </div>
-
 <div class="modal-backdrop" id="manualModal">
   <div class="modal">
     <h3 id="modalTitle">Eintrag manuell hinzufügen</h3>
@@ -471,4 +470,313 @@ function renderHistory(){
     summary.style.justifyContent = 'space-between';
     summary.style.fontFamily = "'IBM Plex Mono',monospace";
     summary.style.fontSize = '13px';
-    summary.innerHTML = `<span>${monthLabel(mk)} &middot; ${list.length} Dienste</span><span>${fmtMin(sumIst)} Std &middot; ${fmtE
+    summary.innerHTML = `<span>${monthLabel(mk)} &middot; ${list.length} Dienste</span><span>${fmtMin(sumIst)} Std &middot; ${fmtEUR(sumVerdienst)}</span>`;
+    details.appendChild(summary);
+
+    const list2 = document.createElement('div');
+    list2.className = 'entry-list';
+    for(const e of list){
+      const row = document.createElement('div');
+      row.className = 'entry-card';
+      row.innerHTML = `
+        <div class="entry-actions">
+          <button class="row-edit" data-id="${e.id}" title="Bearbeiten">✎</button>
+          <button class="row-del" data-id="${e.id}" title="Löschen">✕</button>
+        </div>
+        <div class="entry-main">
+          <div class="entry-date">${fmtDate(e.date+'T00:00:00')}${e.ort ? ' · '+e.ort : ''}</div>
+          <div class="entry-meta">${e.kommen?fmtTime(e.kommen):'-'} &ndash; ${e.gehen?fmtTime(e.gehen):'-'} &middot; Pause ${e.pauseMin} min</div>
+        </div>
+        <div class="entry-figures">
+          <div class="entry-std">${fmtMin(e.istMin)} Std</div>
+          <div class="entry-verdienst">${fmtEUR(e.verdienst)} <span class="entry-rate">(${e.rate.toLocaleString('de-DE',{minimumFractionDigits:2})} €/Std)</span></div>
+        </div>
+      `;
+      list2.appendChild(row);
+    }
+    details.appendChild(list2);
+    container.appendChild(details);
+  }
+
+  container.querySelectorAll('.row-edit').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      const entry = entries.find(e=>e.id === btn.dataset.id);
+      if(entry) openManualModal(entry);
+    });
+  });
+  container.querySelectorAll('.row-del').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      entries = entries.filter(e=>e.id !== btn.dataset.id);
+      await saveEntries();
+      renderHistory();
+      renderStats();
+      renderJahresuebersicht();
+    });
+  });
+}
+
+function getMonthKey(dateStr){ return dateStr.slice(0,7); }
+
+function renderStats(){
+  const now = new Date();
+  const curKey = getMonthKey(isoDateOnly(now));
+  let ist=0, verdienst=0, count=0;
+  for(const e of entries){
+    if(getMonthKey(e.date) === curKey){
+      ist += e.istMin;
+      verdienst += e.verdienst;
+      count++;
+    }
+  }
+  $('statStd').textContent = fmtMin(ist);
+  $('statVerdienst').textContent = fmtEUR(verdienst);
+  $('statCount').textContent = count;
+}
+
+function renderJahresuebersicht(){
+  const container = $('yearList');
+  container.innerHTML = '';
+  const emptyMsg = $('yearEmptyMsg');
+  if(emptyMsg) emptyMsg.style.display = entries.length ? 'none' : 'block';
+  if(!entries.length) return;
+
+  const byYear = {};
+  for(const e of entries){
+    const y = e.date.slice(0,4);
+    if(!byYear[y]) byYear[y] = { min: 0, verdienst: 0, count: 0 };
+    byYear[y].min += e.istMin;
+    byYear[y].verdienst += e.verdienst;
+    byYear[y].count++;
+  }
+  const years = Object.keys(byYear).sort((a,b)=>b.localeCompare(a));
+
+  for(const y of years){
+    const data = byYear[y];
+    const div = document.createElement('div');
+    div.style.marginBottom = '10px';
+    div.innerHTML = `
+      <div class="stats">
+        <div class="stat"><div class="k">Jahr ${y}</div><div class="v">${data.count} Dienste</div></div>
+        <div class="stat"><div class="k">Stunden</div><div class="v">${fmtMin(data.min)}</div></div>
+        <div class="stat"><div class="k">Verdienst</div><div class="v">${fmtEUR(data.verdienst)}</div></div>
+      </div>
+    `;
+    container.appendChild(div);
+  }
+}
+
+function renderWages(){
+  const sorted = [...wages].sort((a,b)=>b.validFrom.localeCompare(a.validFrom));
+  const current = sorted.length ? sorted[0] : null;
+  $('wageCurrent').textContent = current ? current.rate.toLocaleString('de-DE',{minimumFractionDigits:2})+' € / Std' : 'nicht festgelegt';
+  const list = $('wageHistoryList');
+  list.innerHTML = '';
+  sorted.forEach(w=>{
+    const row = document.createElement('div');
+    row.className = 'wage-row';
+    row.innerHTML = `<span>ab ${fmtDate(w.validFrom+'T00:00:00')}</span><span>${w.rate.toLocaleString('de-DE',{minimumFractionDigits:2})} €/Std</span><button class="row-del" data-id="${w.id}">✕</button>`;
+    list.appendChild(row);
+  });
+  list.querySelectorAll('.row-del').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      wages = wages.filter(w=>w.id !== btn.dataset.id);
+      await saveWages();
+      renderWages();
+      renderStatus();
+    });
+  });
+}
+
+async function handleStart(){
+  active = {
+    kommen: new Date().toISOString(),
+    ort: $('ort').value.trim(),
+    pauseStart: null,
+    pauseAccumMin: 0
+  };
+  await saveActive();
+  renderStatus();
+  showToast('Gestartet');
+}
+
+async function handlePause(){
+  if(!active) return;
+  if(active.pauseStart){
+    const diffMs = new Date() - new Date(active.pauseStart);
+    active.pauseAccumMin += diffMs/60000;
+    active.pauseStart = null;
+    showToast('Pause beendet');
+  } else {
+    active.pauseStart = new Date().toISOString();
+    showToast('Pause gestartet');
+  }
+  await saveActive();
+  renderStatus();
+}
+
+async function handleStopp(){
+  if(!active) return;
+  let manualPause = active.pauseAccumMin;
+  if(active.pauseStart){
+    manualPause += (new Date() - new Date(active.pauseStart))/60000;
+  }
+  const gehen = new Date().toISOString();
+  const totalMin = (new Date(gehen) - new Date(active.kommen))/60000;
+  let effectivePause = manualPause;
+  if(settings.autoPause){
+    const required = requiredBreakMinutes(totalMin);
+    effectivePause = Math.max(manualPause, required);
+  }
+  const istMin = Math.round(totalMin - effectivePause);
+  const dateStr = isoDateOnly(new Date(active.kommen));
+  const rate = getRateForDate(dateStr);
+  const entry = {
+    id: Date.now().toString(36)+Math.random().toString(36).slice(2,6),
+    date: dateStr,
+    ort: active.ort || '',
+    kommen: active.kommen,
+    gehen: gehen,
+    pauseMin: Math.round(effectivePause),
+    istMin: istMin,
+    rate: rate,
+    verdienst: Math.round((istMin/60*rate)*100)/100
+  };
+  entries.push(entry);
+  active = null;
+  await saveEntries();
+  await saveActive();
+  renderStatus();
+  renderHistory();
+  renderStats();
+  renderJahresuebersicht();
+  showToast('Gestoppt · '+fmtMin(entry.istMin)+' Std · '+fmtEUR(entry.verdienst));
+}
+
+let editingId = null;
+
+function openManualModal(entry){
+  if(entry){
+    editingId = entry.id;
+    $('modalTitle').textContent = 'Eintrag bearbeiten';
+    $('mDate').value = entry.date;
+    $('mStart').value = fmtTime(entry.kommen);
+    $('mStopp').value = fmtTime(entry.gehen);
+    $('mPause').value = entry.pauseMin;
+    $('mAutoPause').checked = false;
+    $('mOrt').value = entry.ort || '';
+  } else {
+    editingId = null;
+    $('modalTitle').textContent = 'Eintrag manuell hinzufügen';
+    $('mDate').value = isoDateOnly(new Date());
+    $('mStart').value = '';
+    $('mStopp').value = '';
+    $('mPause').value = 0;
+    $('mAutoPause').checked = true;
+    $('mOrt').value = $('ort').value;
+  }
+  $('manualModal').classList.add('open');
+}
+function closeManualModal(){ $('manualModal').classList.remove('open'); editingId = null; }
+
+async function handleManualSave(){
+  const date = $('mDate').value;
+  const kTime = $('mStart').value;
+  const gTime = $('mStopp').value;
+  if(!date || !kTime || !gTime){ showToast('Datum, Start und Stopp sind Pflicht'); return; }
+  const kommen = new Date(date+'T'+kTime+':00');
+  let gehen = new Date(date+'T'+gTime+':00');
+  if(gehen <= kommen) gehen = new Date(gehen.getTime()+24*3600*1000);
+  const manualPause = Number($('mPause').value)||0;
+  const totalMin = (gehen-kommen)/60000;
+  let effectivePause = manualPause;
+  if($('mAutoPause').checked){
+    const required = requiredBreakMinutes(totalMin);
+    effectivePause = Math.max(manualPause, required);
+  }
+  const istMin = Math.round(totalMin - effectivePause);
+  const rate = getRateForDate(date);
+  const entryData = {
+    date: date,
+    ort: $('mOrt').value.trim(),
+    kommen: kommen.toISOString(),
+    gehen: gehen.toISOString(),
+    pauseMin: Math.round(effectivePause),
+    istMin: istMin,
+    rate: rate,
+    verdienst: Math.round((istMin/60*rate)*100)/100
+  };
+  if(editingId){
+    const idx = entries.findIndex(e=>e.id === editingId);
+    if(idx > -1) entries[idx] = { ...entries[idx], ...entryData };
+  } else {
+    entryData.id = Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+    entries.push(entryData);
+  }
+  await saveEntries();
+  renderHistory();
+  renderStats();
+  renderJahresuebersicht();
+  closeManualModal();
+  showToast(editingId ? 'Eintrag aktualisiert' : 'Eintrag gespeichert');
+}
+
+async function handleAddWage(){
+  const dateVal = $('newWageDate').value;
+  const rateVal = Number($('newWageRate').value);
+  if(!dateVal || !(rateVal >= 0)){ showToast('Datum und Betrag angeben'); return; }
+  wages.push({ id: Date.now().toString(36)+Math.random().toString(36).slice(2,6), validFrom: dateVal, rate: rateVal });
+  await saveWages();
+  $('newWageDate').value = '';
+  $('newWageRate').value = '';
+  renderWages();
+  renderStatus();
+  showToast('Stundenlohn hinterlegt');
+}
+
+function exportCSV(){
+  const header = ['Datum','Ort','Start','Stopp','Pause_Min','Std','EUR_pro_Std','Verdienst'];
+  const sorted = [...entries].sort((a,b)=> a.date.localeCompare(b.date));
+  const rows = sorted.map(e => [ e.date, e.ort, e.kommen?fmtTime(e.kommen):'', e.gehen?fmtTime(e.gehen):'', e.pauseMin, (e.istMin/60).toFixed(2), e.rate.toFixed(2), e.verdienst.toFixed(2) ]);
+  const csv = [header, ...rows].map(r=>r.join(';')).join('\n');
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'stempeluhr_export_'+isoDateOnly(new Date())+'.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast('CSV exportiert');
+}
+
+async function init(){
+  await load();
+  renderStatus();
+  renderHistory();
+  renderStats();
+  renderJahresuebersicht();
+  renderWages();
+  $('autoPause').checked = settings.autoPause;
+  renderClock();
+  setInterval(renderClock, 1000);
+
+  $('btnStart').addEventListener('click', handleStart);
+  $('btnStopp').addEventListener('click', handleStopp);
+  $('btnPause').addEventListener('click', handlePause);
+  $('btnManual').addEventListener('click', openManualModal);
+  $('mCancel').addEventListener('click', closeManualModal);
+  $('mSave').addEventListener('click', handleManualSave);
+  $('btnExport').addEventListener('click', exportCSV);
+  $('btnAddWage').addEventListener('click', handleAddWage);
+  $('autoPause').addEventListener('change', async ()=>{
+    settings.autoPause = $('autoPause').checked;
+    await saveSettings();
+    showToast('Einstellung gespeichert');
+  });
+}
+
+init();
+</script>
+</body>
+</html>
